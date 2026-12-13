@@ -1,0 +1,158 @@
+<!--
+  Keep the title and badges OUTSIDE the centered <div>: the Terraform Registry's markdown renderer
+  does not parse markdown inside an HTML block, so a # heading or [![badge]] in the div renders as
+  literal text on the registry. Only the logo (HTML) goes in the div.
+-->
+<div align="center">
+  <a href="https://libredevops.org">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://libredevops.org/assets/libre-devops-white.png">
+      <img alt="Libre DevOps" src="https://libredevops.org/assets/libre-devops-black.png" width="300">
+    </picture>
+  </a>
+</div>
+
+# Terraform MSGraph Entra PIM Role Settings
+
+Microsoft Entra **PIM settings for directory roles as code**: how long an activation lasts, what
+it needs (MFA or an authentication context, a justification, a ticket, an approver), how long
+assignments may last, and who is told, written to each role's PIM policy through Microsoft Graph
+with the [Microsoft/msgraph](https://registry.terraform.io/providers/Microsoft/msgraph/latest)
+provider.
+
+[![CI](https://github.com/libre-devops/terraform-msgraph-entra-pim-role-settings/actions/workflows/ci.yml/badge.svg)](https://github.com/libre-devops/terraform-msgraph-entra-pim-role-settings/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/libre-devops/terraform-msgraph-entra-pim-role-settings?sort=semver&label=release)](https://github.com/libre-devops/terraform-msgraph-entra-pim-role-settings/releases/latest)
+[![Terraform Registry](https://img.shields.io/badge/registry-libre--devops-7B42BC?logo=terraform&logoColor=white)](https://registry.terraform.io/namespaces/libre-devops)
+[![License](https://img.shields.io/github/license/libre-devops/terraform-msgraph-entra-pim-role-settings)](./LICENSE)
+
+---
+
+The `azuread` provider sets PIM policy for groups, not for directory roles, so the rules that
+decide what activating Global Administrator takes are usually set by hand in the admin center and
+never reviewed again. This module puts them in code beside the assignments themselves
+([terraform-azuread-role-assignment](https://github.com/libre-devops/terraform-azuread-role-assignment))
+and conditional access
+([terraform-azuread-conditional-access](https://github.com/libre-devops/terraform-azuread-conditional-access)).
+
+---
+
+## Usage
+
+```hcl
+module "pim_role_settings" {
+  source = "libre-devops/entra-pim-role-settings/msgraph"
+
+  roles = {
+    "Global Administrator" = {
+      activation = {
+        maximum_duration       = "PT4H"
+        authentication_context = "c1"      # or require_mfa = true
+        require_justification  = true
+        approval = {
+          required  = true
+          approvers = [{ type = "group", id = "00000000-0000-0000-0000-000000000000" }]
+        }
+      }
+      eligible_assignment = { allow_permanent = false, maximum_duration = "P365D" }
+      active_assignment   = { allow_permanent = true, require_mfa = true, require_justification = true }
+      notifications = {
+        "activated.admin" = { additional_recipients = ["soc@example.com"] }
+      }
+    }
+  }
+}
+```
+
+A role is named by its display name, as Entra shows it, or by its role definition id. Each group
+of settings maps to the admin center's own:
+
+| Setting | Admin center | PIM rule |
+| ------- | ------------ | -------- |
+| `activation.maximum_duration` | Activation maximum duration | `Expiration_EndUser_Assignment` |
+| `activation.require_mfa`, `require_justification`, `require_ticket` | On activation, require | `Enablement_EndUser_Assignment` |
+| `activation.authentication_context` | On activation, require: authentication context | `AuthenticationContext_EndUser_Assignment` |
+| `activation.approval` | Require approval to activate | `Approval_EndUser_Assignment` |
+| `eligible_assignment` | Allow permanent eligible assignment, expire after | `Expiration_Admin_Eligibility` |
+| `active_assignment.allow_permanent`, `maximum_duration` | Allow permanent active assignment, expire after | `Expiration_Admin_Assignment` |
+| `active_assignment.require_mfa`, `require_justification` | Require MFA and justification on active assignment | `Enablement_Admin_Assignment` |
+| `notifications` | Send notifications when members are assigned or activate | `Notification_*` (nine rules) |
+
+## Left out means left alone
+
+A group of settings you leave out is left as it is in the tenant, so the module can take over one
+setting at a time. A group you give is written whole: within it, a requirement you leave out is
+turned off. MFA, justification and a ticket on activation are one rule, so `require_mfa = true` on
+its own turns off a justification someone set by hand. The authentication context is written with
+them, because the admin center offers MFA and a context as one choice: moving from one to the other
+turns the old one off.
+
+## What the plan refuses
+
+- an activation shorter than 30 minutes or longer than 24 hours, the admin center's range
+- MFA and an authentication context together, and a context that is not `c1` to `c99`
+- approval with no approvers: PIM would fall back to the Privileged Role Administrators and Global
+  Administrators, so the module makes you name who approves
+- an approver that is not a user or group object id
+- assignments that must expire, with no duration to expire after
+- a duration that is not ISO 8601, a notification that is not `<event>.<recipient>`, and an extra
+  recipient that is not an email address
+- a role name Entra does not have, and a role with no PIM policy
+
+It warns, without failing, when Global Administrator stops allowing permanent active assignments:
+break-glass accounts hold the role that way, so they work when PIM, MFA or conditional access does
+not.
+
+## Before you use it
+
+- **Destroy leaves the settings.** A PIM rule can be changed, never created or deleted, so removing
+  a role from `roles`, or destroying the stack, leaves its rules as last written. To go back to
+  PIM's defaults, write them before you remove the role.
+- **Not yet applied to a real tenant.** The plan-time tests prove what the module sends; they
+  cannot prove what Graph accepts. Run the minimal example against a test tenant first, and open an
+  issue with anything Graph refuses.
+- **Permissions:** Microsoft Graph's `RoleManagementPolicy.ReadWrite.Directory`, and
+  `RoleManagement.Read.Directory` to look roles up by name. Signed in as a person, the Privileged
+  Role Administrator role is enough.
+- **Changes in the admin center are overwritten.** The next plan shows a change made by hand to a
+  rule the module writes, and the apply undoes it.
+
+## Examples
+
+- [`examples/minimal`](./examples/minimal) - one setting on one low-impact role, PIM's own default,
+  so applying it to a tenant at the defaults changes nothing.
+- [`examples/complete`](./examples/complete) - every group of settings on two low-impact roles,
+  with an optional approver group and notification address.
+
+## Developing
+
+Local work needs **PowerShell 7+** and **[`just`](https://github.com/casey/just)**, because the recipes
+wrap the [LibreDevOpsHelpers](https://www.powershellgallery.com/packages/LibreDevOpsHelpers)
+PowerShell module (the same engine the `libre-devops/terraform-azure` action runs in CI). Install
+just with `brew install just`, or `uv tool add rust-just` then `uv run just <recipe>`.
+
+Run `just` to list recipes: `just update-ldo-pwsh` (install or force-update LibreDevOpsHelpers from
+PSGallery), `just validate`, `just scan` (Trivy only), `just pwsh-analyze` (PSScriptAnalyzer only),
+`just schema-coverage` (every provider argument and block exposed; needs uv), `just plan`,
+`just apply`, `just destroy`, `just e2e`, `just test`, and `just docs`. Releasing is also `just`:
+`just increment-release [patch|minor|major]` bumps, tags, and publishes a GitHub release, and the
+Terraform Registry picks up the tag.
+
+## Security scan exceptions
+
+This module is scanned with [Trivy](https://github.com/aquasecurity/trivy); HIGH and CRITICAL
+findings fail the build. Any waiver is a deliberate, reviewed decision, never a way to quiet a
+finding that should be fixed. Waivers live in [`.trivyignore.yaml`](./.trivyignore.yaml) (the
+machine-applied source of truth, passed to Trivy with `--ignorefile`) and are mirrored in the table
+below so the reason is auditable.
+
+| Trivy ID | Resource | Finding | Justification |
+|----------|----------|---------|---------------|
+| _None_   |          |         |               |
+
+To add an exception: add an entry to `.trivyignore.yaml` (`id`, optional `paths` to scope it, and a
+`statement` recording why), then add a matching row here. Both the file and this table are reviewed
+in the pull request.
+
+## Reference
+
+The Requirements, Providers, Inputs, Outputs, and Resources below are generated by `terraform-docs`.

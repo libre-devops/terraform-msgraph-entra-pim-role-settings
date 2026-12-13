@@ -1,0 +1,202 @@
+<!--
+  Keep the title and badges OUTSIDE the centered <div>: the Terraform Registry's markdown renderer
+  does not parse markdown inside an HTML block, so a # heading or [![badge]] in the div renders as
+  literal text on the registry. Only the logo (HTML) goes in the div.
+-->
+<div align="center">
+  <a href="https://libredevops.org">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://libredevops.org/assets/libre-devops-white.png">
+      <img alt="Libre DevOps" src="https://libredevops.org/assets/libre-devops-black.png" width="300">
+    </picture>
+  </a>
+</div>
+
+# Terraform MSGraph Entra PIM Role Settings
+
+Microsoft Entra **PIM settings for directory roles as code**: how long an activation lasts, what
+it needs (MFA or an authentication context, a justification, a ticket, an approver), how long
+assignments may last, and who is told, written to each role's PIM policy through Microsoft Graph
+with the [Microsoft/msgraph](https://registry.terraform.io/providers/Microsoft/msgraph/latest)
+provider.
+
+[![CI](https://github.com/libre-devops/terraform-msgraph-entra-pim-role-settings/actions/workflows/ci.yml/badge.svg)](https://github.com/libre-devops/terraform-msgraph-entra-pim-role-settings/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/libre-devops/terraform-msgraph-entra-pim-role-settings?sort=semver&label=release)](https://github.com/libre-devops/terraform-msgraph-entra-pim-role-settings/releases/latest)
+[![Terraform Registry](https://img.shields.io/badge/registry-libre--devops-7B42BC?logo=terraform&logoColor=white)](https://registry.terraform.io/namespaces/libre-devops)
+[![License](https://img.shields.io/github/license/libre-devops/terraform-msgraph-entra-pim-role-settings)](./LICENSE)
+
+---
+
+The `azuread` provider sets PIM policy for groups, not for directory roles, so the rules that
+decide what activating Global Administrator takes are usually set by hand in the admin center and
+never reviewed again. This module puts them in code beside the assignments themselves
+([terraform-azuread-role-assignment](https://github.com/libre-devops/terraform-azuread-role-assignment))
+and conditional access
+([terraform-azuread-conditional-access](https://github.com/libre-devops/terraform-azuread-conditional-access)).
+
+---
+
+## Usage
+
+```hcl
+module "pim_role_settings" {
+  source = "libre-devops/entra-pim-role-settings/msgraph"
+
+  roles = {
+    "Global Administrator" = {
+      activation = {
+        maximum_duration       = "PT4H"
+        authentication_context = "c1"      # or require_mfa = true
+        require_justification  = true
+        approval = {
+          required  = true
+          approvers = [{ type = "group", id = "00000000-0000-0000-0000-000000000000" }]
+        }
+      }
+      eligible_assignment = { allow_permanent = false, maximum_duration = "P365D" }
+      active_assignment   = { allow_permanent = true, require_mfa = true, require_justification = true }
+      notifications = {
+        "activated.admin" = { additional_recipients = ["soc@example.com"] }
+      }
+    }
+  }
+}
+```
+
+A role is named by its display name, as Entra shows it, or by its role definition id. Each group
+of settings maps to the admin center's own:
+
+| Setting | Admin center | PIM rule |
+| ------- | ------------ | -------- |
+| `activation.maximum_duration` | Activation maximum duration | `Expiration_EndUser_Assignment` |
+| `activation.require_mfa`, `require_justification`, `require_ticket` | On activation, require | `Enablement_EndUser_Assignment` |
+| `activation.authentication_context` | On activation, require: authentication context | `AuthenticationContext_EndUser_Assignment` |
+| `activation.approval` | Require approval to activate | `Approval_EndUser_Assignment` |
+| `eligible_assignment` | Allow permanent eligible assignment, expire after | `Expiration_Admin_Eligibility` |
+| `active_assignment.allow_permanent`, `maximum_duration` | Allow permanent active assignment, expire after | `Expiration_Admin_Assignment` |
+| `active_assignment.require_mfa`, `require_justification` | Require MFA and justification on active assignment | `Enablement_Admin_Assignment` |
+| `notifications` | Send notifications when members are assigned or activate | `Notification_*` (nine rules) |
+
+## Left out means left alone
+
+A group of settings you leave out is left as it is in the tenant, so the module can take over one
+setting at a time. A group you give is written whole: within it, a requirement you leave out is
+turned off. MFA, justification and a ticket on activation are one rule, so `require_mfa = true` on
+its own turns off a justification someone set by hand. The authentication context is written with
+them, because the admin center offers MFA and a context as one choice: moving from one to the other
+turns the old one off.
+
+## What the plan refuses
+
+- an activation shorter than 30 minutes or longer than 24 hours, the admin center's range
+- MFA and an authentication context together, and a context that is not `c1` to `c99`
+- approval with no approvers: PIM would fall back to the Privileged Role Administrators and Global
+  Administrators, so the module makes you name who approves
+- an approver that is not a user or group object id
+- assignments that must expire, with no duration to expire after
+- a duration that is not ISO 8601, a notification that is not `<event>.<recipient>`, and an extra
+  recipient that is not an email address
+- a role name Entra does not have, and a role with no PIM policy
+
+It warns, without failing, when Global Administrator stops allowing permanent active assignments:
+break-glass accounts hold the role that way, so they work when PIM, MFA or conditional access does
+not.
+
+## Before you use it
+
+- **Destroy leaves the settings.** A PIM rule can be changed, never created or deleted, so removing
+  a role from `roles`, or destroying the stack, leaves its rules as last written. To go back to
+  PIM's defaults, write them before you remove the role.
+- **Not yet applied to a real tenant.** The plan-time tests prove what the module sends; they
+  cannot prove what Graph accepts. Run the minimal example against a test tenant first, and open an
+  issue with anything Graph refuses.
+- **Permissions:** Microsoft Graph's `RoleManagementPolicy.ReadWrite.Directory`, and
+  `RoleManagement.Read.Directory` to look roles up by name. Signed in as a person, the Privileged
+  Role Administrator role is enough.
+- **Changes in the admin center are overwritten.** The next plan shows a change made by hand to a
+  rule the module writes, and the apply undoes it.
+
+## Examples
+
+- [`examples/minimal`](./examples/minimal) - one setting on one low-impact role, PIM's own default,
+  so applying it to a tenant at the defaults changes nothing.
+- [`examples/complete`](./examples/complete) - every group of settings on two low-impact roles,
+  with an optional approver group and notification address.
+
+## Developing
+
+Local work needs **PowerShell 7+** and **[`just`](https://github.com/casey/just)**, because the recipes
+wrap the [LibreDevOpsHelpers](https://www.powershellgallery.com/packages/LibreDevOpsHelpers)
+PowerShell module (the same engine the `libre-devops/terraform-azure` action runs in CI). Install
+just with `brew install just`, or `uv tool add rust-just` then `uv run just <recipe>`.
+
+Run `just` to list recipes: `just update-ldo-pwsh` (install or force-update LibreDevOpsHelpers from
+PSGallery), `just validate`, `just scan` (Trivy only), `just pwsh-analyze` (PSScriptAnalyzer only),
+`just schema-coverage` (every provider argument and block exposed; needs uv), `just plan`,
+`just apply`, `just destroy`, `just e2e`, `just test`, and `just docs`. Releasing is also `just`:
+`just increment-release [patch|minor|major]` bumps, tags, and publishes a GitHub release, and the
+Terraform Registry picks up the tag.
+
+## Security scan exceptions
+
+This module is scanned with [Trivy](https://github.com/aquasecurity/trivy); HIGH and CRITICAL
+findings fail the build. Any waiver is a deliberate, reviewed decision, never a way to quiet a
+finding that should be fixed. Waivers live in [`.trivyignore.yaml`](./.trivyignore.yaml) (the
+machine-applied source of truth, passed to Trivy with `--ignorefile`) and are mirrored in the table
+below so the reason is auditable.
+
+| Trivy ID | Resource | Finding | Justification |
+|----------|----------|---------|---------------|
+| _None_   |          |         |               |
+
+To add an exception: add an entry to `.trivyignore.yaml` (`id`, optional `paths` to scope it, and a
+`statement` recording why), then add a matching row here. Both the file and this table are reviewed
+in the pull request.
+
+## Reference
+
+The Requirements, Providers, Inputs, Outputs, and Resources below are generated by `terraform-docs`.
+
+<!-- BEGIN_TF_DOCS -->
+## Requirements
+
+| Name | Version |
+| ---- | ------- |
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.9.0, < 2.0.0 |
+| <a name="requirement_msgraph"></a> [msgraph](#requirement\_msgraph) | >= 0.6.0, < 1.0.0 |
+
+## Providers
+
+| Name | Version |
+| ---- | ------- |
+| <a name="provider_msgraph"></a> [msgraph](#provider\_msgraph) | >= 0.6.0, < 1.0.0 |
+
+## Modules
+
+No modules.
+
+## Resources
+
+| Name | Type |
+| ---- | ---- |
+| [msgraph_update_resource.this](https://registry.terraform.io/providers/Microsoft/msgraph/latest/docs/resources/update_resource) | resource |
+| [msgraph_resource.policy_assignment](https://registry.terraform.io/providers/Microsoft/msgraph/latest/docs/data-sources/resource) | data source |
+| [msgraph_resource.role_definition](https://registry.terraform.io/providers/Microsoft/msgraph/latest/docs/data-sources/resource) | data source |
+
+## Inputs
+
+| Name | Description | Type | Default | Required |
+| ---- | ----------- | ---- | ------- | :------: |
+| <a name="input_api_version"></a> [api\_version](#input\_api\_version) | Microsoft Graph API version for every call. PIM for Microsoft Entra roles is in v1.0. | `string` | `"v1.0"` | no |
+| <a name="input_retry_error_message_regex"></a> [retry\_error\_message\_regex](#input\_retry\_error\_message\_regex) | Regular expressions matched against Graph error messages to retry on, beyond the transient errors<br/>(408, 429 and 5xx) the provider always retries. Null retries only those. | `list(string)` | `null` | no |
+| <a name="input_roles"></a> [roles](#input\_roles) | PIM settings for Microsoft Entra directory roles, keyed by the role's display name (such as<br/>Global Administrator) or its role definition id. Every role already has a PIM policy, and this<br/>module edits its rules. A group of settings left out is left as it is in the tenant; a group that<br/>is given is written whole, so within it a requirement left out is off.<br/><br/>- activation: what an eligible member must do to activate the role.<br/>  - maximum\_duration: how long an activation lasts, from PT30M to PT24H.<br/>  - require\_mfa, authentication\_context (such as c1), require\_justification and require\_ticket:<br/>    the requirements on activation. MFA and an authentication context are one choice, as the<br/>    admin center offers them, so set at most one.<br/>  - approval: required (bool), approvers (each { type = user or group, id = object id }) and<br/>    require\_approver\_justification (default true). Approval needs at least one approver: left<br/>    empty, PIM falls back to the Privileged Role Administrators and Global Administrators, and the<br/>    module makes you name who approves.<br/>- eligible\_assignment: allow\_permanent (bool) and maximum\_duration, an ISO 8601 duration such as<br/>  P365D, needed when permanent eligibility is not allowed.<br/>- active\_assignment: allow\_permanent, maximum\_duration, require\_mfa and require\_justification.<br/>- notifications: keyed `<event>.<recipient>`, where event is eligible\_assigned, active\_assigned or<br/>  activated, and recipient is admin, assignee or approver. Each takes default\_recipients (default<br/>  true), additional\_recipients (email addresses) and critical\_only (default false). | <pre>map(object({<br/>    activation = optional(object({<br/>      maximum_duration       = optional(string)<br/>      require_mfa            = optional(bool)<br/>      authentication_context = optional(string)<br/>      require_justification  = optional(bool)<br/>      require_ticket         = optional(bool)<br/>      approval = optional(object({<br/>        required                       = bool<br/>        approvers                      = optional(list(object({ type = string, id = string })), [])<br/>        require_approver_justification = optional(bool, true)<br/>      }))<br/>    }))<br/>    eligible_assignment = optional(object({<br/>      allow_permanent  = bool<br/>      maximum_duration = optional(string)<br/>    }))<br/>    active_assignment = optional(object({<br/>      allow_permanent       = optional(bool)<br/>      maximum_duration      = optional(string)<br/>      require_mfa           = optional(bool)<br/>      require_justification = optional(bool)<br/>    }))<br/>    notifications = optional(map(object({<br/>      default_recipients    = optional(bool, true)<br/>      additional_recipients = optional(list(string), [])<br/>      critical_only         = optional(bool, false)<br/>    })), {})<br/>  }))</pre> | `{}` | no |
+| <a name="input_timeouts"></a> [timeouts](#input\_timeouts) | Timeouts for each rule's create, read, update and delete, as Go durations such as 5m. Unset keys use the provider's defaults. | <pre>object({<br/>    create = optional(string)<br/>    delete = optional(string)<br/>    read   = optional(string)<br/>    update = optional(string)<br/>  })</pre> | `{}` | no |
+
+## Outputs
+
+| Name | Description |
+| ---- | ----------- |
+| <a name="output_policy_ids"></a> [policy\_ids](#output\_policy\_ids) | Map of role (as given) to the id of the PIM policy whose rules the module edits. |
+| <a name="output_role_definition_ids"></a> [role\_definition\_ids](#output\_role\_definition\_ids) | Map of role (as given) to its role definition id: looked up for a display name, as given for an id. |
+| <a name="output_rules"></a> [rules](#output\_rules) | Map of role (as given) to the ids of the PIM rules this module writes for it. A rule not listed is left as it is in the tenant. |
+<!-- END_TF_DOCS -->
