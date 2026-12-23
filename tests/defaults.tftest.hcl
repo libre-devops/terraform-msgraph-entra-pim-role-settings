@@ -53,22 +53,32 @@ run "global_administrator_locked_down" {
   }
 
   assert {
-    condition = toset(keys(msgraph_update_resource.this)) == toset([
-      "Global Administrator|Expiration_EndUser_Assignment",
-      "Global Administrator|Enablement_EndUser_Assignment",
-      "Global Administrator|AuthenticationContext_EndUser_Assignment",
-      "Global Administrator|Approval_EndUser_Assignment",
-      "Global Administrator|Expiration_Admin_Eligibility",
-      "Global Administrator|Expiration_Admin_Assignment",
-      "Global Administrator|Enablement_Admin_Assignment",
-      "Global Administrator|Notification_Admin_EndUser_Assignment",
-    ])
-    error_message = "Every rule behind the settings given should be written, and no other."
+    condition = [for r in msgraph_update_resource.this["Global Administrator"].body.rules : r.id] == [
+      "Approval_EndUser_Assignment",
+      "AuthenticationContext_EndUser_Assignment",
+      "Enablement_Admin_Assignment",
+      "Enablement_EndUser_Assignment",
+      "Expiration_Admin_Assignment",
+      "Expiration_Admin_Eligibility",
+      "Expiration_EndUser_Assignment",
+      "Notification_Admin_EndUser_Assignment",
+    ]
+    error_message = "Every rule behind the settings given should be written in one request, in id order, and no other."
   }
 
   assert {
-    condition     = msgraph_update_resource.this["Global Administrator|Expiration_EndUser_Assignment"].url == "policies/roleManagementPolicies/DirectoryRole_00000000-0000-0000-0000-000000000001_11111111-1111-1111-1111-111111111111/rules/Expiration_EndUser_Assignment"
-    error_message = "Each rule should be written under the policy Entra assigned to the role."
+    condition     = length(msgraph_update_resource.this) == 1 && msgraph_update_resource.this["Global Administrator"].url == "policies/roleManagementPolicies/DirectoryRole_00000000-0000-0000-0000-000000000001_11111111-1111-1111-1111-111111111111"
+    error_message = "A role's rules should be written together, to the policy Entra assigned to the role."
+  }
+
+  assert {
+    condition     = startswith(msgraph_update_resource.this["Global Administrator"].read_query_parameters["$expand"][0], "rules($filter=id eq 'Approval_EndUser_Assignment' or id eq 'AuthenticationContext_EndUser_Assignment' or ") && endswith(msgraph_update_resource.this["Global Administrator"].read_query_parameters["$expand"][0], ";$orderby=id)")
+    error_message = "Only the rules written should be read back, in the same order."
+  }
+
+  assert {
+    condition     = alltrue([for r in msgraph_update_resource.this["Global Administrator"].body.rules : r.target.operations == ["all"]])
+    error_message = "A rule's target should name its operations as Graph returns them, or every plan shows a change."
   }
 
   assert {
@@ -77,47 +87,47 @@ run "global_administrator_locked_down" {
   }
 
   assert {
-    condition     = msgraph_update_resource.this["Global Administrator|Enablement_EndUser_Assignment"].body.enabledRules == tolist(["Justification"])
+    condition     = [for r in msgraph_update_resource.this["Global Administrator"].body.rules : r if r.id == "Enablement_EndUser_Assignment"][0].enabledRules == tolist(["Justification"])
     error_message = "With an authentication context chosen, activation should require only the justification asked for, not MFA."
   }
 
   assert {
-    condition     = msgraph_update_resource.this["Global Administrator|AuthenticationContext_EndUser_Assignment"].body.isEnabled == true && msgraph_update_resource.this["Global Administrator|AuthenticationContext_EndUser_Assignment"].body.claimValue == "c1"
+    condition     = [for r in msgraph_update_resource.this["Global Administrator"].body.rules : r if r.id == "AuthenticationContext_EndUser_Assignment"][0].isEnabled == true && [for r in msgraph_update_resource.this["Global Administrator"].body.rules : r if r.id == "AuthenticationContext_EndUser_Assignment"][0].claimValue == "c1"
     error_message = "The authentication context rule should be on, with the context given."
   }
 
   assert {
-    condition     = msgraph_update_resource.this["Global Administrator|Approval_EndUser_Assignment"].body.setting.approvalStages[0].primaryApprovers[0]["@odata.type"] == "#microsoft.graph.groupMembers" && msgraph_update_resource.this["Global Administrator|Approval_EndUser_Assignment"].body.setting.approvalStages[0].primaryApprovers[0].groupId == "aaaaaaaa-0000-0000-0000-000000000002"
+    condition     = [for r in msgraph_update_resource.this["Global Administrator"].body.rules : r if r.id == "Approval_EndUser_Assignment"][0].setting.approvalStages[0].primaryApprovers[0]["@odata.type"] == "#microsoft.graph.groupMembers" && [for r in msgraph_update_resource.this["Global Administrator"].body.rules : r if r.id == "Approval_EndUser_Assignment"][0].setting.approvalStages[0].primaryApprovers[0].groupId == "aaaaaaaa-0000-0000-0000-000000000002"
     error_message = "A group approver should be sent as groupMembers, with its id in lower case."
   }
 
   assert {
-    condition     = !contains(keys(msgraph_update_resource.this["Global Administrator|Approval_EndUser_Assignment"].body.setting.approvalStages[0].primaryApprovers[0]), "userId")
+    condition     = !contains(keys([for r in msgraph_update_resource.this["Global Administrator"].body.rules : r if r.id == "Approval_EndUser_Assignment"][0].setting.approvalStages[0].primaryApprovers[0]), "userId")
     error_message = "A group approver should carry no userId."
   }
 
   assert {
-    condition     = msgraph_update_resource.this["Global Administrator|Expiration_Admin_Eligibility"].body.isExpirationRequired == true && msgraph_update_resource.this["Global Administrator|Expiration_Admin_Eligibility"].body.maximumDuration == "P365D"
+    condition     = [for r in msgraph_update_resource.this["Global Administrator"].body.rules : r if r.id == "Expiration_Admin_Eligibility"][0].isExpirationRequired == true && [for r in msgraph_update_resource.this["Global Administrator"].body.rules : r if r.id == "Expiration_Admin_Eligibility"][0].maximumDuration == "P365D"
     error_message = "Eligible assignments should have to expire, after the duration given."
   }
 
   assert {
-    condition     = msgraph_update_resource.this["Global Administrator|Expiration_Admin_Assignment"].body.isExpirationRequired == false && !contains(keys(msgraph_update_resource.this["Global Administrator|Expiration_Admin_Assignment"].body), "maximumDuration")
+    condition     = [for r in msgraph_update_resource.this["Global Administrator"].body.rules : r if r.id == "Expiration_Admin_Assignment"][0].isExpirationRequired == false && !contains(keys([for r in msgraph_update_resource.this["Global Administrator"].body.rules : r if r.id == "Expiration_Admin_Assignment"][0]), "maximumDuration")
     error_message = "Permanent active assignments allowed should send no maximum duration."
   }
 
   assert {
-    condition     = msgraph_update_resource.this["Global Administrator|Enablement_Admin_Assignment"].body.enabledRules == tolist(["Justification", "MultiFactorAuthentication"])
+    condition     = [for r in msgraph_update_resource.this["Global Administrator"].body.rules : r if r.id == "Enablement_Admin_Assignment"][0].enabledRules == tolist(["MultiFactorAuthentication", "Justification"])
     error_message = "Active assignment should require justification and MFA."
   }
 
   assert {
-    condition     = msgraph_update_resource.this["Global Administrator|Expiration_Admin_Eligibility"].body.target.caller == "Admin" && msgraph_update_resource.this["Global Administrator|Expiration_Admin_Eligibility"].body.target.level == "Eligibility"
+    condition     = [for r in msgraph_update_resource.this["Global Administrator"].body.rules : r if r.id == "Expiration_Admin_Eligibility"][0].target.caller == "Admin" && [for r in msgraph_update_resource.this["Global Administrator"].body.rules : r if r.id == "Expiration_Admin_Eligibility"][0].target.level == "Eligibility"
     error_message = "An eligibility rule should target the Admin caller at the Eligibility level."
   }
 
   assert {
-    condition     = msgraph_update_resource.this["Global Administrator|Notification_Admin_EndUser_Assignment"].body.recipientType == "Admin" && msgraph_update_resource.this["Global Administrator|Notification_Admin_EndUser_Assignment"].body.notificationLevel == "All" && msgraph_update_resource.this["Global Administrator|Notification_Admin_EndUser_Assignment"].body.notificationRecipients == tolist(["soc@contoso.com"])
+    condition     = [for r in msgraph_update_resource.this["Global Administrator"].body.rules : r if r.id == "Notification_Admin_EndUser_Assignment"][0].recipientType == "Admin" && [for r in msgraph_update_resource.this["Global Administrator"].body.rules : r if r.id == "Notification_Admin_EndUser_Assignment"][0].notificationLevel == "All" && [for r in msgraph_update_resource.this["Global Administrator"].body.rules : r if r.id == "Notification_Admin_EndUser_Assignment"][0].notificationRecipients == tolist(["soc@contoso.com"])
     error_message = "The activation alert should go to the admins, at every level, and to the extra recipient."
   }
 
@@ -147,7 +157,7 @@ run "role_by_id_is_not_looked_up" {
   }
 
   assert {
-    condition     = keys(msgraph_update_resource.this) == ["9B895D92-2CD3-44C7-9D02-A6AC2D5EA5C3|Expiration_EndUser_Assignment"]
+    condition     = [for r in msgraph_update_resource.this["9B895D92-2CD3-44C7-9D02-A6AC2D5EA5C3"].body.rules : r.id] == ["Expiration_EndUser_Assignment"]
     error_message = "Only the activation duration was given, so only its rule should be written."
   }
 }
@@ -162,12 +172,12 @@ run "choosing_mfa_turns_the_context_off" {
   }
 
   assert {
-    condition     = msgraph_update_resource.this["Security Administrator|Enablement_EndUser_Assignment"].body.enabledRules == tolist(["MultiFactorAuthentication"])
+    condition     = [for r in msgraph_update_resource.this["Security Administrator"].body.rules : r if r.id == "Enablement_EndUser_Assignment"][0].enabledRules == tolist(["MultiFactorAuthentication"])
     error_message = "Activation should require MFA and nothing else asked for."
   }
 
   assert {
-    condition     = msgraph_update_resource.this["Security Administrator|AuthenticationContext_EndUser_Assignment"].body.isEnabled == false && !contains(keys(msgraph_update_resource.this["Security Administrator|AuthenticationContext_EndUser_Assignment"].body), "claimValue")
+    condition     = [for r in msgraph_update_resource.this["Security Administrator"].body.rules : r if r.id == "AuthenticationContext_EndUser_Assignment"][0].isEnabled == false && !contains(keys([for r in msgraph_update_resource.this["Security Administrator"].body.rules : r if r.id == "AuthenticationContext_EndUser_Assignment"][0]), "claimValue")
     error_message = "With MFA chosen, the authentication context rule should be written off, so an old context stops applying."
   }
 }
@@ -201,27 +211,27 @@ run "user_approver_and_every_notification" {
   }
 
   assert {
-    condition     = msgraph_update_resource.this["Exchange Administrator|Approval_EndUser_Assignment"].body.setting.approvalStages[0].primaryApprovers[0].userId == "bbbbbbbb-0000-0000-0000-000000000003" && msgraph_update_resource.this["Exchange Administrator|Approval_EndUser_Assignment"].body.setting.approvalStages[0].isApproverJustificationRequired == false
+    condition     = [for r in msgraph_update_resource.this["Exchange Administrator"].body.rules : r if r.id == "Approval_EndUser_Assignment"][0].setting.approvalStages[0].primaryApprovers[0].userId == "bbbbbbbb-0000-0000-0000-000000000003" && [for r in msgraph_update_resource.this["Exchange Administrator"].body.rules : r if r.id == "Approval_EndUser_Assignment"][0].setting.approvalStages[0].isApproverJustificationRequired == false
     error_message = "A user approver should be sent as singleUser with its id."
   }
 
   assert {
-    condition     = length([for k, r in msgraph_update_resource.this : k if startswith(r.body.id, "Notification_")]) == 9
+    condition     = length([for r in msgraph_update_resource.this["Exchange Administrator"].body.rules : r if startswith(r.id, "Notification_")]) == 9
     error_message = "Each of the nine notification rules should be writable."
   }
 
   assert {
-    condition     = msgraph_update_resource.this["Exchange Administrator|Notification_Admin_Admin_Eligibility"].body.notificationLevel == "Critical"
+    condition     = [for r in msgraph_update_resource.this["Exchange Administrator"].body.rules : r if r.id == "Notification_Admin_Admin_Eligibility"][0].notificationLevel == "Critical"
     error_message = "critical_only should send the Critical level."
   }
 
   assert {
-    condition     = msgraph_update_resource.this["Exchange Administrator|Notification_Approver_Admin_Eligibility"].body.isDefaultRecipientsEnabled == false
+    condition     = [for r in msgraph_update_resource.this["Exchange Administrator"].body.rules : r if r.id == "Notification_Approver_Admin_Eligibility"][0].isDefaultRecipientsEnabled == false
     error_message = "default_recipients false should turn the default recipients off."
   }
 
   assert {
-    condition     = msgraph_update_resource.this["Exchange Administrator|Notification_Requestor_EndUser_Assignment"].body.target.caller == "EndUser"
+    condition     = [for r in msgraph_update_resource.this["Exchange Administrator"].body.rules : r if r.id == "Notification_Requestor_EndUser_Assignment"][0].target.caller == "EndUser"
     error_message = "An activation notification should target the EndUser caller."
   }
 }
@@ -236,7 +246,7 @@ run "approval_turned_off_sends_no_approvers" {
   }
 
   assert {
-    condition     = msgraph_update_resource.this["Exchange Administrator|Approval_EndUser_Assignment"].body.setting.isApprovalRequired == false && length(msgraph_update_resource.this["Exchange Administrator|Approval_EndUser_Assignment"].body.setting.approvalStages[0].primaryApprovers) == 0
+    condition     = [for r in msgraph_update_resource.this["Exchange Administrator"].body.rules : r if r.id == "Approval_EndUser_Assignment"][0].setting.isApprovalRequired == false && length([for r in msgraph_update_resource.this["Exchange Administrator"].body.rules : r if r.id == "Approval_EndUser_Assignment"][0].setting.approvalStages[0].primaryApprovers) == 0
     error_message = "Approval turned off should send no approvers."
   }
 }
@@ -387,7 +397,7 @@ run "activation_bounds_are_accepted" {
   }
 
   assert {
-    condition     = length(msgraph_update_resource.this) == 5
+    condition     = length(flatten([for k, p in msgraph_update_resource.this : [for r in p.body.rules : r.id]])) == 5
     error_message = "Half an hour, a day, an hour and a half, and month and year durations should all be accepted."
   }
 }

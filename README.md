@@ -107,14 +107,25 @@ not.
 - **Destroy leaves the settings.** A PIM rule can be changed, never created or deleted, so removing
   a role from `roles`, or destroying the stack, leaves its rules as last written. To go back to
   PIM's defaults, write them before you remove the role.
-- **Not yet applied to a real tenant.** The plan-time tests prove what the module sends; they
-  cannot prove what Graph accepts. Run the minimal example against a test tenant first, and open an
-  issue with anything Graph refuses.
+- **An authentication context is not checked.** Graph accepts a context the tenant has not defined,
+  such as `c1` in a tenant with none. Create the context, and the conditional access policy behind
+  it, before you ask for it here.
 - **Permissions:** Microsoft Graph's `RoleManagementPolicy.ReadWrite.Directory`, and
-  `RoleManagement.Read.Directory` to look roles up by name. Signed in as a person, the Privileged
-  Role Administrator role is enough.
+  `RoleManagement.Read.Directory` to look roles up by name. `RoleManagement.ReadWrite.Directory` alone
+  covers both, and much more besides. Signed in as a person, the Privileged Role Administrator role is
+  enough.
 - **Changes in the admin center are overwritten.** The next plan shows a change made by hand to a
   rule the module writes, and the apply undoes it.
+
+## How Graph behaves
+
+Found on a live tenant in December 2026. The module works round all three.
+
+| What Graph does | What you see | What the module does |
+| --------------- | ------------ | -------------------- |
+| Loses changes to a role's rules that arrive together | Every change answers 200, and most are not kept | Sends all of a role's rules in one request |
+| Returns what activation needs in an order of its own | A change on every plan | Sends MFA, justification and ticket in that order |
+| Returns a rule's operations as `all`, where its reference shows `All` | A change on every plan | Sends `all` |
 
 ## Examples
 

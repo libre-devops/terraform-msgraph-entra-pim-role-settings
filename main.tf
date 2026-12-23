@@ -59,16 +59,23 @@ data "msgraph_resource" "policy_assignment" {
   }
 }
 
-# One PATCH per rule behind the settings given. A rule cannot be created or deleted, only changed,
-# so destroying this resource leaves the rule as it was last written; the README says so.
+# One PATCH per role, carrying every rule behind the settings given. Rules sent one by one at the same
+# moment overwrite each other, though Graph accepts each, so a role's rules go together. They are read
+# back filtered to the same rules in the same order, so a rule the module does not write is never in a
+# plan. A rule cannot be created or deleted, only changed, so destroying this leaves the rules as they
+# were last written; the README says so.
 resource "msgraph_update_resource" "this" {
-  for_each = local.rules
+  for_each = { for k, ids in local.rule_ids : k => ids if length(ids) > 0 }
 
-  url                     = "policies/roleManagementPolicies/${local.policy_ids[each.value.role]}/rules/${each.value.rule}"
+  url                     = "policies/roleManagementPolicies/${local.policy_ids[each.key]}"
   api_version             = var.api_version
-  body                    = each.value.body
+  body                    = { rules = [for id in each.value : local.rules["${each.key}|${id}"].body] }
   update_method           = "PATCH"
   ignore_missing_property = true
+
+  read_query_parameters = {
+    "$expand" = ["rules($filter=${join(" or ", [for id in each.value : "id eq '${id}'"])};$orderby=id)"]
+  }
 
   response_export_values = {
     id = "id"

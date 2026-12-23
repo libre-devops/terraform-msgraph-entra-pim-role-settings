@@ -15,7 +15,5 @@
 #       fight over the same subnets.
 
 exclusions:
-  - path: msgraph_update_resource.read_query_parameters
-    reason: Graph's read of a PIM policy rule takes no query parameters the module needs.
   - path: msgraph_update_resource.update_query_parameters
-    reason: Graph's update of a PIM policy rule takes no query parameters.
+    reason: Graph's update of a PIM policy takes no query parameters.

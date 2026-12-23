@@ -10,5 +10,5 @@ output "role_definition_ids" {
 
 output "rules" {
   description = "Map of role (as given) to the ids of the PIM rules this module writes for it. A rule not listed is left as it is in the tenant."
-  value       = { for k, r in var.roles : k => sort([for rk, rv in local.rules : rv.rule if rv.role == k]) }
+  value       = local.rule_ids
 }

@@ -1,8 +1,8 @@
 # -------------------------------------------------------------------------------------------------
 # From the friendly settings in var.roles to the PIM rules Graph holds. Each role's policy has 17
-# fixed rules, named <kind>_<caller>_<level> (Notification rules add the recipient after the kind),
-# and each is replaced whole by a PATCH that names its derived type and its target. Only the rules
-# behind a group of settings the caller gave are written; the rest are left as they are.
+# fixed rules, named <kind>_<caller>_<level> (Notification rules add the recipient after the kind).
+# Only the rules behind a group of settings the caller gave are written, each whole, with its derived
+# type and its target; the rest are left as they are.
 # -------------------------------------------------------------------------------------------------
 
 locals {
@@ -27,7 +27,7 @@ locals {
     for t in ["Admin_Assignment", "Admin_Eligibility", "EndUser_Assignment"] : t => {
       "@odata.type"       = "microsoft.graph.unifiedRoleManagementPolicyRuleTarget"
       caller              = split("_", t)[0]
-      operations          = ["All"]
+      operations          = ["all"]
       level               = split("_", t)[1]
       inheritableSettings = []
       enforcedSettings    = []
@@ -54,7 +54,8 @@ locals {
     } if try(r.activation.maximum_duration, null) != null
   }
 
-  # Activation: what it needs. MFA, justification and a ticket are one rule and the authentication
+  # Activation: what it needs, in the order Graph returns it (MFA, justification, ticket), since the
+  # plan compares lists in order. MFA, justification and a ticket are one rule and the authentication
   # context another, but the admin center treats MFA and a context as one choice, so both rules are
   # written together: switching from one to the other then turns the old one off.
   activation_requirements_given = {
@@ -71,8 +72,8 @@ locals {
         "@odata.type" = "#microsoft.graph.unifiedRoleManagementPolicyEnablementRule"
         id            = "Enablement_EndUser_Assignment"
         enabledRules = compact([
-          try(r.activation.require_justification, false) == true ? "Justification" : "",
           try(r.activation.require_mfa, false) == true ? "MultiFactorAuthentication" : "",
+          try(r.activation.require_justification, false) == true ? "Justification" : "",
           try(r.activation.require_ticket, false) == true ? "Ticketing" : "",
         ])
         target = local.targets["EndUser_Assignment"]
@@ -177,8 +178,8 @@ locals {
         "@odata.type" = "#microsoft.graph.unifiedRoleManagementPolicyEnablementRule"
         id            = "Enablement_Admin_Assignment"
         enabledRules = compact([
-          try(r.active_assignment.require_justification, false) == true ? "Justification" : "",
           try(r.active_assignment.require_mfa, false) == true ? "MultiFactorAuthentication" : "",
+          try(r.active_assignment.require_justification, false) == true ? "Justification" : "",
         ])
         target = local.targets["Admin_Assignment"]
       }
@@ -215,4 +216,9 @@ locals {
     local.assignment_enablement_rules,
     local.notification_rules,
   )
+
+  # Each role's rules in id order, which is also the order they are read back in.
+  rule_ids = {
+    for k, r in var.roles : k => sort([for rk, rv in local.rules : rv.rule if rv.role == k])
+  }
 }

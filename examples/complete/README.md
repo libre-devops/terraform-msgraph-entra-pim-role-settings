@@ -20,6 +20,14 @@ of MFA. PIM settings cannot be deleted, so destroying the example leaves them as
 a test tenant. Set `approver_group_object_id` to try approval, and `notification_email` to add a
 recipient.
 
+To see how it behaves:
+
+1. Apply it, and plan again: no changes. Each role is one resource, with all its rules in one request.
+2. Change `maximum_duration` to `PT1H` and `require_ticket` to `true` for Message Center Reader. The
+   plan changes that one role, and the apply leaves its other rules alone.
+3. Change the activation duration in the admin center, and plan: Terraform shows it and puts it back.
+4. Before you destroy it, write the settings you want to keep: destroying leaves the last ones.
+
 [![Terraform Registry](https://img.shields.io/badge/registry-libre--devops-7B42BC?logo=terraform&logoColor=white)](https://registry.terraform.io/namespaces/libre-devops)
 
 <!-- BEGIN_TF_DOCS -->
