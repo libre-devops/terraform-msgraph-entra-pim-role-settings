@@ -179,6 +179,24 @@ Found on a live tenant in December 2026. The module works round all of it.
 - [`examples/groups`](./examples/groups) - a group made in the same apply, and what becoming a member
   or an owner of it takes.
 
+## Terraform policy
+
+[`policies`](./policies) holds [Terraform policies](https://developer.hashicorp.com/terraform/policy) for
+the resources this module manages. In an HCP Terraform or Terraform Enterprise policy set they check
+every plan, whichever module or resource block a resource comes from.
+
+| Policy | Resource | What it asks for |
+|--------|----------|------------------|
+| `pim_activation_needs_strong_sign_in` | `msgraph_update_resource` | Put MultiFactorAuthentication in `enabledRules` of the rule Enablement_EndUser_Assignment (`require_mfa` in the Libre DevOps module), or use an authentication context whose Conditional Access policy asks for MFA, so that a stolen password is not enough to activate the role. |
+| `pim_active_assignments_expire` | `msgraph_update_resource` | Set `isExpirationRequired` to true in the rule Expiration_Admin_Assignment (`allow_permanent` to false in `active_assignment` in the Libre DevOps module), so that nobody holds the role for good. Ignore this for a role your break-glass accounts hold, such as Global Administrator. |
+
+They warn and never stop a run, and the module works the same without them. To use them, copy the
+folder at a release tag into the repository behind your policy set, and raise `enforcement_level` on
+the ones that should stop a run. They need Terraform 1.17 or later. `just policy` checks them with
+[`tfpolicy`](https://developer.hashicorp.com/terraform/policy/install), and the
+[Terraform policy standards](https://libredevops.org/docs/documents/terraform-policy-standards) say how
+they are written.
+
 ## Developing
 
 Local work needs **PowerShell 7+** and **[`just`](https://github.com/casey/just)**, because the recipes
@@ -189,7 +207,8 @@ just with `brew install just`, or `uv tool add rust-just` then `uv run just <rec
 Run `just` to list recipes: `just update-ldo-pwsh` (install or force-update LibreDevOpsHelpers from
 PSGallery), `just validate`, `just scan` (Trivy only), `just pwsh-analyze` (PSScriptAnalyzer only),
 `just schema-coverage` (every provider argument and block exposed; needs uv), `just plan`,
-`just apply`, `just destroy`, `just e2e`, `just test`, and `just docs`. Releasing is also `just`:
+`just apply`, `just destroy`, `just e2e`, `just test`, `just policy` (the Terraform policies and
+their tests; needs tfpolicy), and `just docs`. Releasing is also `just`:
 `just increment-release [patch|minor|major]` bumps, tags, and publishes a GitHub release, and the
 Terraform Registry picks up the tag.
 
