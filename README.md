@@ -14,11 +14,11 @@
 
 # Terraform MSGraph Entra PIM Role Settings
 
-Microsoft Entra **PIM settings for directory roles as code**: how long an activation lasts, what
-it needs (MFA or an authentication context, a justification, a ticket, an approver), how long
-assignments may last, and who is told, written to each role's PIM policy through Microsoft Graph
-with the [Microsoft/msgraph](https://registry.terraform.io/providers/Microsoft/msgraph/latest)
-provider.
+Microsoft Entra **PIM settings for directory roles and groups as code**: how long an activation
+lasts, what it needs (MFA or an authentication context, a justification, a ticket, an approver), how
+long assignments may last, and who is told, written to the PIM policy of each role or group through
+Microsoft Graph with the
+[Microsoft/msgraph](https://registry.terraform.io/providers/Microsoft/msgraph/latest) provider.
 
 [![CI](https://github.com/libre-devops/terraform-msgraph-entra-pim-role-settings/actions/workflows/ci.yml/badge.svg)](https://github.com/libre-devops/terraform-msgraph-entra-pim-role-settings/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/libre-devops/terraform-msgraph-entra-pim-role-settings?sort=semver&label=release)](https://github.com/libre-devops/terraform-msgraph-entra-pim-role-settings/releases/latest)
@@ -27,9 +27,10 @@ provider.
 
 ---
 
-The `azuread` provider sets PIM policy for groups, not for directory roles, so the rules that
-decide what activating Global Administrator takes are usually set by hand in the admin center and
-never reviewed again. This module puts them in code beside the assignments themselves
+The `azuread` provider has no PIM policy for directory roles, so the rules that decide what
+activating Global Administrator takes are usually set by hand in the admin center and never reviewed
+again. It has one for groups, with [a fault worth knowing](#groups). This module puts both in code
+beside the assignments themselves
 ([terraform-azuread-role-assignment](https://github.com/libre-devops/terraform-azuread-role-assignment))
 and conditional access
 ([terraform-azuread-conditional-access](https://github.com/libre-devops/terraform-azuread-conditional-access)).
@@ -63,8 +64,8 @@ module "pim_role_settings" {
 }
 ```
 
-A role is named by its display name, as Entra shows it, or by its role definition id. Each group
-of settings maps to the admin center's own:
+A role is named by its display name, as Entra shows it, or by its role definition id. The settings are
+the admin center's own:
 
 | Setting | Admin center | PIM rule |
 | ------- | ------------ | -------- |
@@ -77,11 +78,44 @@ of settings maps to the admin center's own:
 | `active_assignment.require_mfa`, `require_justification` | Require MFA and justification on active assignment | `Enablement_Admin_Assignment` |
 | `notifications` | Send notifications when members are assigned or activate | `Notification_*` (nine rules) |
 
+## Groups
+
+A group has one PIM policy for its members and another for its owners, so each is an entry of its own
+in `groups`. The settings are the ones above:
+
+```hcl
+module "pim_role_settings" {
+  source = "libre-devops/entra-pim-role-settings/msgraph"
+
+  groups = {
+    soc_admins = {
+      group_id            = module.groups.group_object_ids["sg-ldo-prd-soc-admins"]
+      activation          = { maximum_duration = "PT4H", require_mfa = true, require_justification = true }
+      eligible_assignment = { allow_permanent = false, maximum_duration = "P180D" }
+    }
+    soc_admin_owners = {
+      group_id   = module.groups.group_object_ids["sg-ldo-prd-soc-admins"]
+      role       = "owner"
+      activation = { maximum_duration = "PT1H", require_mfa = true }
+    }
+  }
+}
+```
+
+The group can be made in the same apply, before anyone is eligible for it. Who is eligible is set with
+[terraform-azuread-group](https://github.com/libre-devops/terraform-azuread-group), as
+[`examples/groups`](./examples/groups) does.
+
+That module can write these settings too, through `azuread_group_role_management_policy`. Use one or
+the other for a group, and prefer this one if you set the maximum activation time: up to `azuread`
+3.10.0, setting it there switches off `isExpirationRequired`, which says that an activation has to
+expire. This module always sends it as on.
+
 ## Left out means left alone
 
-A group of settings you leave out is left as it is in the tenant, so the module can take over one
-setting at a time. A group you give is written whole: within it, a requirement you leave out is
-turned off. MFA, justification and a ticket on activation are one rule, so `require_mfa = true` on
+Settings you leave out are left as they are in the tenant, so the module can take over a few at a
+time. The settings that belong together, such as what an activation requires, are written together: if
+you give one, the others you leave out are turned off. MFA, justification and a ticket on activation are one rule, so `require_mfa = true` on
 its own turns off a justification someone set by hand. The authentication context is written with
 them, because the admin center offers MFA and a context as one choice: moving from one to the other
 turns the old one off.
@@ -90,13 +124,16 @@ turns the old one off.
 
 - an activation shorter than 30 minutes or longer than 24 hours, the admin center's range
 - MFA and an authentication context together, and a context that is not `c1` to `c99`
-- approval with no approvers: PIM would fall back to the Privileged Role Administrators and Global
-  Administrators, so the module makes you name who approves
+- approval with no approvers: for a directory role PIM would fall back to the Privileged Role
+  Administrators and Global Administrators, and for a group there is no fallback, so the module makes
+  you name who approves
 - an approver that is not a user or group object id
 - assignments that must expire, with no duration to expire after
 - a duration that is not ISO 8601, a notification that is not `<event>.<recipient>`, and an extra
   recipient that is not an email address
-- a role name Entra does not have, and a role with no PIM policy
+- a role name Entra does not have, and a role or group with no PIM policy
+- a group id that is not an object id, a group role other than `member` or `owner`, and two entries for
+  the same group and role
 
 It warns, without failing, when Global Administrator stops allowing permanent active assignments:
 break-glass accounts hold the role that way, so they work when PIM, MFA or conditional access does
@@ -105,34 +142,42 @@ not.
 ## Before you use it
 
 - **Destroy leaves the settings.** A PIM rule can be changed, never created or deleted, so removing
-  a role from `roles`, or destroying the stack, leaves its rules as last written. To go back to
-  PIM's defaults, write them before you remove the role.
+  a role from `roles` or a group from `groups`, or destroying the stack, leaves its rules as last
+  written. To go back to PIM's defaults, write them before you remove it. A group deleted with the
+  stack takes its settings with it.
+- **Some groups have no PIM:** groups with dynamic membership, and groups synced from on-premises.
 - **An authentication context is not checked.** Graph accepts a context the tenant has not defined,
   such as `c1` in a tenant with none. Create the context, and the conditional access policy behind
   it, before you ask for it here.
-- **Permissions:** Microsoft Graph's `RoleManagementPolicy.ReadWrite.Directory`, and
-  `RoleManagement.Read.Directory` to look roles up by name. `RoleManagement.ReadWrite.Directory` alone
-  covers both, and much more besides. Signed in as a person, the Privileged Role Administrator role is
-  enough.
+- **Permissions:** for directory roles, Microsoft Graph's `RoleManagementPolicy.ReadWrite.Directory`,
+  and `RoleManagement.Read.Directory` to look roles up by name. `RoleManagement.ReadWrite.Directory`
+  alone covers both, and much more besides. For groups, `RoleManagementPolicy.ReadWrite.AzureADGroup`.
+- **Run it as a service principal.** The Azure CLI cannot get these permissions for a signed-in person,
+  whatever their role, and Graph answers `PermissionScopeNotGranted`.
 - **Changes in the admin center are overwritten.** The next plan shows a change made by hand to a
   rule the module writes, and the apply undoes it.
 
 ## How Graph behaves
 
-Found on a live tenant in December 2026. The module works round all three.
+Found on a live tenant in December 2026. The module works round all of it.
 
 | What Graph does | What you see | What the module does |
 | --------------- | ------------ | -------------------- |
 | Loses changes to a role's rules that arrive together | Every change answers 200, and most are not kept | Sends all of a role's rules in one request |
 | Returns what activation needs in an order of its own | A change on every plan | Sends MFA, justification and ticket in that order |
 | Returns a rule's operations as `all`, where its reference shows `All` | A change on every plan | Sends `all` |
+| Does not find a new group's PIM policy for its first few seconds | `ResourceNotFound` when the group is made in the same apply | Tries the lookup and the first write again, for a few minutes |
+| Shows the same placeholder policy for every new group. The first write, or the first eligible member, gives the group its own, under another id | A change on the second plan, and an error when it is applied | Keeps the address it first wrote to, which Graph still answers |
+| Takes a maximum activation time sent without `isExpirationRequired` to mean that an activation need not expire | The maximum is set, and `isExpirationRequired` reads false | Sends `isExpirationRequired` as true with it |
 
 ## Examples
 
 - [`examples/minimal`](./examples/minimal) - one setting on one low-impact role, PIM's own default,
   so applying it to a tenant at the defaults changes nothing.
-- [`examples/complete`](./examples/complete) - every group of settings on two low-impact roles,
+- [`examples/complete`](./examples/complete) - every kind of setting on two low-impact roles,
   with an optional approver group and notification address.
+- [`examples/groups`](./examples/groups) - a group made in the same apply, and what becoming a member
+  or an owner of it takes.
 
 ## Developing
 
@@ -181,6 +226,7 @@ The Requirements, Providers, Inputs, Outputs, and Resources below are generated 
 | Name | Version |
 | ---- | ------- |
 | <a name="provider_msgraph"></a> [msgraph](#provider\_msgraph) | >= 0.6.0, < 1.0.0 |
+| <a name="provider_terraform"></a> [terraform](#provider\_terraform) | n/a |
 
 ## Modules
 
@@ -190,7 +236,10 @@ No modules.
 
 | Name | Type |
 | ---- | ---- |
+| [msgraph_update_resource.group](https://registry.terraform.io/providers/Microsoft/msgraph/latest/docs/resources/update_resource) | resource |
 | [msgraph_update_resource.this](https://registry.terraform.io/providers/Microsoft/msgraph/latest/docs/resources/update_resource) | resource |
+| [terraform_data.group](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
+| [msgraph_resource.group_policy_assignment](https://registry.terraform.io/providers/Microsoft/msgraph/latest/docs/data-sources/resource) | data source |
 | [msgraph_resource.policy_assignment](https://registry.terraform.io/providers/Microsoft/msgraph/latest/docs/data-sources/resource) | data source |
 | [msgraph_resource.role_definition](https://registry.terraform.io/providers/Microsoft/msgraph/latest/docs/data-sources/resource) | data source |
 
@@ -199,14 +248,16 @@ No modules.
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_api_version"></a> [api\_version](#input\_api\_version) | Microsoft Graph API version for every call. PIM for Microsoft Entra roles is in v1.0. | `string` | `"v1.0"` | no |
+| <a name="input_groups"></a> [groups](#input\_groups) | PIM for Groups settings, keyed by a label of your choosing. Each entry sets the rules for becoming a<br/>member, or an owner, of one group, which can be made in the same apply. As with roles, settings left<br/>out are left as they are in the tenant.<br/><br/>- group\_id: the group's object id. PIM does not manage groups with dynamic membership or groups<br/>  synced from on-premises.<br/>- role: member (the default) or owner.<br/>- activation, eligible\_assignment, active\_assignment and notifications: the same as in roles, except<br/>  that PIM for Groups has no default approvers. | <pre>map(object({<br/>    group_id = string<br/>    role     = optional(string, "member")<br/>    activation = optional(object({<br/>      maximum_duration       = optional(string)<br/>      require_mfa            = optional(bool)<br/>      authentication_context = optional(string)<br/>      require_justification  = optional(bool)<br/>      require_ticket         = optional(bool)<br/>      approval = optional(object({<br/>        required                       = bool<br/>        approvers                      = optional(list(object({ type = string, id = string })), [])<br/>        require_approver_justification = optional(bool, true)<br/>      }))<br/>    }))<br/>    eligible_assignment = optional(object({<br/>      allow_permanent  = bool<br/>      maximum_duration = optional(string)<br/>    }))<br/>    active_assignment = optional(object({<br/>      allow_permanent       = optional(bool)<br/>      maximum_duration      = optional(string)<br/>      require_mfa           = optional(bool)<br/>      require_justification = optional(bool)<br/>    }))<br/>    notifications = optional(map(object({<br/>      default_recipients    = optional(bool, true)<br/>      additional_recipients = optional(list(string), [])<br/>      critical_only         = optional(bool, false)<br/>    })), {})<br/>  }))</pre> | `{}` | no |
 | <a name="input_retry_error_message_regex"></a> [retry\_error\_message\_regex](#input\_retry\_error\_message\_regex) | Regular expressions matched against Graph error messages to retry on, beyond the transient errors<br/>(408, 429 and 5xx) the provider always retries. Null retries only those. | `list(string)` | `null` | no |
-| <a name="input_roles"></a> [roles](#input\_roles) | PIM settings for Microsoft Entra directory roles, keyed by the role's display name (such as<br/>Global Administrator) or its role definition id. Every role already has a PIM policy, and this<br/>module edits its rules. A group of settings left out is left as it is in the tenant; a group that<br/>is given is written whole, so within it a requirement left out is off.<br/><br/>- activation: what an eligible member must do to activate the role.<br/>  - maximum\_duration: how long an activation lasts, from PT30M to PT24H.<br/>  - require\_mfa, authentication\_context (such as c1), require\_justification and require\_ticket:<br/>    the requirements on activation. MFA and an authentication context are one choice, as the<br/>    admin center offers them, so set at most one.<br/>  - approval: required (bool), approvers (each { type = user or group, id = object id }) and<br/>    require\_approver\_justification (default true). Approval needs at least one approver: left<br/>    empty, PIM falls back to the Privileged Role Administrators and Global Administrators, and the<br/>    module makes you name who approves.<br/>- eligible\_assignment: allow\_permanent (bool) and maximum\_duration, an ISO 8601 duration such as<br/>  P365D, needed when permanent eligibility is not allowed.<br/>- active\_assignment: allow\_permanent, maximum\_duration, require\_mfa and require\_justification.<br/>- notifications: keyed `<event>.<recipient>`, where event is eligible\_assigned, active\_assigned or<br/>  activated, and recipient is admin, assignee or approver. Each takes default\_recipients (default<br/>  true), additional\_recipients (email addresses) and critical\_only (default false). | <pre>map(object({<br/>    activation = optional(object({<br/>      maximum_duration       = optional(string)<br/>      require_mfa            = optional(bool)<br/>      authentication_context = optional(string)<br/>      require_justification  = optional(bool)<br/>      require_ticket         = optional(bool)<br/>      approval = optional(object({<br/>        required                       = bool<br/>        approvers                      = optional(list(object({ type = string, id = string })), [])<br/>        require_approver_justification = optional(bool, true)<br/>      }))<br/>    }))<br/>    eligible_assignment = optional(object({<br/>      allow_permanent  = bool<br/>      maximum_duration = optional(string)<br/>    }))<br/>    active_assignment = optional(object({<br/>      allow_permanent       = optional(bool)<br/>      maximum_duration      = optional(string)<br/>      require_mfa           = optional(bool)<br/>      require_justification = optional(bool)<br/>    }))<br/>    notifications = optional(map(object({<br/>      default_recipients    = optional(bool, true)<br/>      additional_recipients = optional(list(string), [])<br/>      critical_only         = optional(bool, false)<br/>    })), {})<br/>  }))</pre> | `{}` | no |
+| <a name="input_roles"></a> [roles](#input\_roles) | PIM settings for Microsoft Entra directory roles, keyed by the role's display name (such as<br/>Global Administrator) or its role definition id. Every role already has a PIM policy, and this<br/>module edits its rules. Settings left out are left as they are in the tenant, except that the<br/>requirements of an activation or of an active assignment are written together: give one, and those<br/>left out are off.<br/><br/>- activation: what an eligible member must do to activate the role.<br/>  - maximum\_duration: how long an activation lasts, from PT30M to PT24H.<br/>  - require\_mfa, authentication\_context (such as c1), require\_justification and require\_ticket:<br/>    the requirements on activation. MFA and an authentication context are one choice, as the<br/>    admin center offers them, so set at most one.<br/>  - approval: required (bool), approvers (each { type = user or group, id = object id }) and<br/>    require\_approver\_justification (default true). Approval needs at least one approver: left<br/>    empty, PIM falls back to the Privileged Role Administrators and Global Administrators, and the<br/>    module makes you name who approves.<br/>- eligible\_assignment: allow\_permanent (bool) and maximum\_duration, an ISO 8601 duration such as<br/>  P365D, needed when permanent eligibility is not allowed.<br/>- active\_assignment: allow\_permanent, maximum\_duration, require\_mfa and require\_justification.<br/>- notifications: keyed `<event>.<recipient>`, where event is eligible\_assigned, active\_assigned or<br/>  activated, and recipient is admin, assignee or approver. Each takes default\_recipients (default<br/>  true), additional\_recipients (email addresses) and critical\_only (default false). | <pre>map(object({<br/>    activation = optional(object({<br/>      maximum_duration       = optional(string)<br/>      require_mfa            = optional(bool)<br/>      authentication_context = optional(string)<br/>      require_justification  = optional(bool)<br/>      require_ticket         = optional(bool)<br/>      approval = optional(object({<br/>        required                       = bool<br/>        approvers                      = optional(list(object({ type = string, id = string })), [])<br/>        require_approver_justification = optional(bool, true)<br/>      }))<br/>    }))<br/>    eligible_assignment = optional(object({<br/>      allow_permanent  = bool<br/>      maximum_duration = optional(string)<br/>    }))<br/>    active_assignment = optional(object({<br/>      allow_permanent       = optional(bool)<br/>      maximum_duration      = optional(string)<br/>      require_mfa           = optional(bool)<br/>      require_justification = optional(bool)<br/>    }))<br/>    notifications = optional(map(object({<br/>      default_recipients    = optional(bool, true)<br/>      additional_recipients = optional(list(string), [])<br/>      critical_only         = optional(bool, false)<br/>    })), {})<br/>  }))</pre> | `{}` | no |
 | <a name="input_timeouts"></a> [timeouts](#input\_timeouts) | Timeouts for each rule's create, read, update and delete, as Go durations such as 5m. Unset keys use the provider's defaults. | <pre>object({<br/>    create = optional(string)<br/>    delete = optional(string)<br/>    read   = optional(string)<br/>    update = optional(string)<br/>  })</pre> | `{}` | no |
 
 ## Outputs
 
 | Name | Description |
 | ---- | ----------- |
+| <a name="output_group_rules"></a> [group\_rules](#output\_group\_rules) | Map of group label to the ids of the PIM rules this module writes for it. A rule not listed is left as it is in the tenant. |
 | <a name="output_policy_ids"></a> [policy\_ids](#output\_policy\_ids) | Map of role (as given) to the id of the PIM policy whose rules the module edits. |
 | <a name="output_role_definition_ids"></a> [role\_definition\_ids](#output\_role\_definition\_ids) | Map of role (as given) to its role definition id: looked up for a display name, as given for an id. |
 | <a name="output_rules"></a> [rules](#output\_rules) | Map of role (as given) to the ids of the PIM rules this module writes for it. A rule not listed is left as it is in the tenant. |

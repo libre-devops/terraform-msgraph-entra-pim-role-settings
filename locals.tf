@@ -1,8 +1,8 @@
 # -------------------------------------------------------------------------------------------------
-# From the friendly settings in var.roles to the PIM rules Graph holds. Each role's policy has 17
-# fixed rules, named <kind>_<caller>_<level> (Notification rules add the recipient after the kind).
-# Only the rules behind a group of settings the caller gave are written, each whole, with its derived
-# type and its target; the rest are left as they are.
+# From the friendly settings in var.roles and var.groups to the PIM rules Graph holds. Each policy has
+# 17 fixed rules, named <kind>_<caller>_<level> (Notification rules add the recipient after the kind).
+# Only the rules behind the settings the caller gave are written, each whole, with its derived type
+# and its target; the rest are left as they are.
 # -------------------------------------------------------------------------------------------------
 
 locals {
@@ -21,6 +21,10 @@ locals {
   policy_ids = {
     for k, r in var.roles : k => try(tostring(data.msgraph_resource.policy_assignment[k].output.policy_id), null)
   }
+
+  # A role and a group take the same settings and have the same rules, so the rules are built from one
+  # map. The prefix keeps a group's label apart from a role of the same name.
+  settings = merge(var.roles, { for k, g in var.groups : "group:${k}" => g })
 
   # Every rule names who it applies to (the caller), and to what (the level).
   targets = {
@@ -41,9 +45,9 @@ locals {
 locals {
   # Activation: how long it lasts.
   activation_expiration_rules = {
-    for k, r in var.roles : "${k}|Expiration_EndUser_Assignment" => {
-      role = k
-      rule = "Expiration_EndUser_Assignment"
+    for k, r in local.settings : "${k}|Expiration_EndUser_Assignment" => {
+      subject = k
+      rule    = "Expiration_EndUser_Assignment"
       body = {
         "@odata.type"        = "#microsoft.graph.unifiedRoleManagementPolicyExpirationRule"
         id                   = "Expiration_EndUser_Assignment"
@@ -59,15 +63,15 @@ locals {
   # context another, but the admin center treats MFA and a context as one choice, so both rules are
   # written together: switching from one to the other then turns the old one off.
   activation_requirements_given = {
-    for k, r in var.roles : k => anytrue([
+    for k, r in local.settings : k => anytrue([
       for v in [try(r.activation.require_mfa, null), try(r.activation.authentication_context, null), try(r.activation.require_justification, null), try(r.activation.require_ticket, null)] : v != null
     ])
   }
 
   activation_enablement_rules = {
-    for k, r in var.roles : "${k}|Enablement_EndUser_Assignment" => {
-      role = k
-      rule = "Enablement_EndUser_Assignment"
+    for k, r in local.settings : "${k}|Enablement_EndUser_Assignment" => {
+      subject = k
+      rule    = "Enablement_EndUser_Assignment"
       body = {
         "@odata.type" = "#microsoft.graph.unifiedRoleManagementPolicyEnablementRule"
         id            = "Enablement_EndUser_Assignment"
@@ -82,9 +86,9 @@ locals {
   }
 
   activation_context_rules = {
-    for k, r in var.roles : "${k}|AuthenticationContext_EndUser_Assignment" => {
-      role = k
-      rule = "AuthenticationContext_EndUser_Assignment"
+    for k, r in local.settings : "${k}|AuthenticationContext_EndUser_Assignment" => {
+      subject = k
+      rule    = "AuthenticationContext_EndUser_Assignment"
       body = {
         for bk, bv in {
           "@odata.type" = "#microsoft.graph.unifiedRoleManagementPolicyAuthenticationContextRule"
@@ -98,10 +102,12 @@ locals {
   }
 
   # Activation: who approves it. One stage, as the admin center offers.
+  # The condition has no try(), which would make the whole approval unknown, and the plan fail, when an
+  # approver group is made in the same apply.
   activation_approval_rules = {
-    for k, r in var.roles : "${k}|Approval_EndUser_Assignment" => {
-      role = k
-      rule = "Approval_EndUser_Assignment"
+    for k, r in local.settings : "${k}|Approval_EndUser_Assignment" => {
+      subject = k
+      rule    = "Approval_EndUser_Assignment"
       body = {
         "@odata.type" = "#microsoft.graph.unifiedRoleManagementPolicyApprovalRule"
         id            = "Approval_EndUser_Assignment"
@@ -132,15 +138,15 @@ locals {
           ]
         }
       }
-    } if try(r.activation.approval, null) != null
+    } if r.activation == null ? false : r.activation.approval != null
   }
 
   # Assignments: how long an eligible or active assignment may last.
   assignment_expiration_rules = merge(
     {
-      for k, r in var.roles : "${k}|Expiration_Admin_Eligibility" => {
-        role = k
-        rule = "Expiration_Admin_Eligibility"
+      for k, r in local.settings : "${k}|Expiration_Admin_Eligibility" => {
+        subject = k
+        rule    = "Expiration_Admin_Eligibility"
         body = {
           for bk, bv in {
             "@odata.type"        = "#microsoft.graph.unifiedRoleManagementPolicyExpirationRule"
@@ -150,12 +156,12 @@ locals {
             target               = local.targets["Admin_Eligibility"]
           } : bk => bv if bv != null
         }
-      } if try(r.eligible_assignment, null) != null
+      } if r.eligible_assignment != null
     },
     {
-      for k, r in var.roles : "${k}|Expiration_Admin_Assignment" => {
-        role = k
-        rule = "Expiration_Admin_Assignment"
+      for k, r in local.settings : "${k}|Expiration_Admin_Assignment" => {
+        subject = k
+        rule    = "Expiration_Admin_Assignment"
         body = {
           for bk, bv in {
             "@odata.type"        = "#microsoft.graph.unifiedRoleManagementPolicyExpirationRule"
@@ -171,9 +177,9 @@ locals {
 
   # Assignments: what an administrator must do to make an active assignment.
   assignment_enablement_rules = {
-    for k, r in var.roles : "${k}|Enablement_Admin_Assignment" => {
-      role = k
-      rule = "Enablement_Admin_Assignment"
+    for k, r in local.settings : "${k}|Enablement_Admin_Assignment" => {
+      subject = k
+      rule    = "Enablement_Admin_Assignment"
       body = {
         "@odata.type" = "#microsoft.graph.unifiedRoleManagementPolicyEnablementRule"
         id            = "Enablement_Admin_Assignment"
@@ -188,11 +194,11 @@ locals {
 
   # Notifications: one rule per event and recipient given.
   notification_rules = merge([
-    for k, r in var.roles : {
+    for k, r in local.settings : {
       for n, s in r.notifications :
       "${k}|Notification_${local.notification_recipients[split(".", n)[1]]}_${local.notification_events[split(".", n)[0]]}" => {
-        role = k
-        rule = "Notification_${local.notification_recipients[split(".", n)[1]]}_${local.notification_events[split(".", n)[0]]}"
+        subject = k
+        rule    = "Notification_${local.notification_recipients[split(".", n)[1]]}_${local.notification_events[split(".", n)[0]]}"
         body = {
           "@odata.type"              = "#microsoft.graph.unifiedRoleManagementPolicyNotificationRule"
           id                         = "Notification_${local.notification_recipients[split(".", n)[1]]}_${local.notification_events[split(".", n)[0]]}"
@@ -217,8 +223,8 @@ locals {
     local.notification_rules,
   )
 
-  # Each role's rules in id order, which is also the order they are read back in.
+  # Each one's rules in id order, which is also the order they are read back in.
   rule_ids = {
-    for k, r in var.roles : k => sort([for rk, rv in local.rules : rv.rule if rv.role == k])
+    for k, r in local.settings : k => sort([for rk, rv in local.rules : rv.rule if rv.subject == k])
   }
 }

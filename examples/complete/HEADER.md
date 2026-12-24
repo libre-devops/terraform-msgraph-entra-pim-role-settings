@@ -14,7 +14,7 @@
 
 # Complete example
 
-Every group of settings on two low-impact roles: activation with MFA, justification and an
+Every kind of setting on two low-impact roles: activation with MFA, justification and an
 optional approver group, assignment expiry, notifications, and an authentication context in place
 of MFA. PIM settings cannot be deleted, so destroying the example leaves them as applied: run it in
 a test tenant. Set `approver_group_object_id` to try approval, and `notification_email` to add a

@@ -1,7 +1,7 @@
 module "pim_role_settings" {
   source = "../.."
 
-  # Every group of settings, on two low-impact roles. PIM settings cannot be deleted, so destroying
+  # Every kind of setting, on two low-impact roles. PIM settings cannot be deleted, so destroying
   # this example leaves them as applied: run it in a test tenant.
   roles = {
     "Message Center Reader" = {

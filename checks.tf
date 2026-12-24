@@ -7,7 +7,7 @@
 check "break_glass_can_stay_permanent" {
   assert {
     condition = alltrue([
-      for k, r in var.roles : !(local.role_definition_ids[k] == local.global_administrator_id && try(r.active_assignment.allow_permanent, true) == false)
+      for k, r in var.roles : r.active_assignment == null ? true : !(local.role_definition_ids[k] == local.global_administrator_id && r.active_assignment.allow_permanent == false)
     ])
     error_message = "Global Administrator does not allow permanent active assignments, so a new or renewed break-glass assignment would expire. Keep active_assignment.allow_permanent true for Global Administrator unless your break-glass accounts get the role another way (advisory)."
   }

@@ -1,3 +1,4 @@
-# The msgraph provider signs in from the environment (the Azure CLI locally, or the ARM_* and OIDC
-# variables in CI), as the azuread provider does. No explicit configuration is needed.
+# The msgraph provider signs in from the environment: the ARM_* and OIDC variables in CI, or a service
+# principal the Azure CLI is signed in as. A person signed in to the Azure CLI cannot get the PIM
+# permissions from Graph.
 provider "msgraph" {}
