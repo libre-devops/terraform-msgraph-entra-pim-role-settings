@@ -107,9 +107,10 @@ The group can be made in the same apply, before anyone is eligible for it. Who i
 [`examples/groups`](./examples/groups) does.
 
 That module can write these settings too, through `azuread_group_role_management_policy`. Use one or
-the other for a group, and prefer this one if you set the maximum activation time: up to `azuread`
-3.10.0, setting it there switches off `isExpirationRequired`, which says that an activation has to
-expire. This module always sends it as on.
+the other for a group. Up to `azuread` 3.10.0, setting the maximum activation time there switches off
+`isExpirationRequired` in the policy, which this module always sends as on
+([fix](https://github.com/hashicorp/terraform-provider-azuread/pull/2020)). Only what the policy says
+is wrong: Entra keeps to the maximum and still refuses an activation with no end.
 
 ## Left out means left alone
 
@@ -168,7 +169,7 @@ Found on a live tenant in December 2026. The module works round all of it.
 | Returns a rule's operations as `all`, where its reference shows `All` | A change on every plan | Sends `all` |
 | Does not find a new group's PIM policy for its first few seconds | `ResourceNotFound` when the group is made in the same apply | Tries the lookup and the first write again, for a few minutes |
 | Shows the same placeholder policy for every new group. The first write, or the first eligible member, gives the group its own, under another id | A change on the second plan, and an error when it is applied | Keeps the address it first wrote to, which Graph still answers |
-| Takes a maximum activation time sent without `isExpirationRequired` to mean that an activation need not expire | The maximum is set, and `isExpirationRequired` reads false | Sends `isExpirationRequired` as true with it |
+| Stores `isExpirationRequired` as false when a maximum activation time is sent without it | The maximum is set, and `isExpirationRequired` reads false. An activation with no end is still refused (tested on a group) | Sends `isExpirationRequired` as true with it |
 
 ## Examples
 
