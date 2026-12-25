@@ -15,7 +15,7 @@ data "msgraph_resource" "role_definition" {
     id = "value[0].id"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     read = var.timeouts.read
@@ -45,7 +45,7 @@ data "msgraph_resource" "policy_assignment" {
     policy_id = "value[0].policyId"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     read = var.timeouts.read
@@ -75,7 +75,7 @@ data "msgraph_resource" "group_policy_assignment" {
     policy_id = "value[0].policyId"
   }
 
-  retry = { error_message_regex = concat(["ResourceNotFound"], var.retry_error_message_regex == null ? [] : var.retry_error_message_regex) }
+  retry = { error_message_regex = concat(["ResourceNotFound"], local.retry_expressions) }
 
   timeouts {
     read = var.timeouts.read == null ? "2m" : var.timeouts.read
@@ -111,7 +111,7 @@ resource "msgraph_update_resource" "this" {
     id = "id"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -153,7 +153,7 @@ resource "msgraph_update_resource" "group" {
     id = "id"
   }
 
-  retry = { error_message_regex = concat(["(?s)^PATCH .*RESPONSE 404"], var.retry_error_message_regex == null ? [] : var.retry_error_message_regex) }
+  retry = { error_message_regex = concat(["(?s)^PATCH .*RESPONSE 404"], local.retry_expressions) }
 
   timeouts {
     create = var.timeouts.create == null ? "5m" : var.timeouts.create
